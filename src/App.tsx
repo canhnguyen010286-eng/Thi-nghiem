@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ClipboardList, Plus, X } from 'lucide-react';
+import { ClipboardList, Plus } from 'lucide-react';
 import {
-  APPARATUS_MAP,
   ApparatusId,
   LIQUID_MAP,
   LiquidId,
@@ -17,6 +16,7 @@ import { OpenLabScene, LabSceneState } from './three/OpenLabScene';
 import { labAudio } from './three/audio';
 import { ControlDock } from './components/ControlDock';
 import { DataTableModal } from './components/DataTableModal';
+import { SpecimenCard, OverviewCardMode } from './components/SpecimenCard';
 
 const STORAGE_KEY = 'openlab3d_records_v1';
 
@@ -25,7 +25,7 @@ export default function App() {
   const sceneRef = useRef<OpenLabScene | null>(null);
 
   const [selectedSpecimen, setSelectedSpecimen] = useState<SpecimenId>('copper');
-  const [station, setStation] = useState<StationId>('scale');
+  const [station, setStation] = useState<StationId>('tray');
   const [liquid, setLiquid] = useState<LiquidId>('water');
   const [baseVolumeMl, setBaseVolumeMl] = useState(120);
   const [temperatureC, setTemperatureC] = useState(25);
@@ -33,13 +33,15 @@ export default function App() {
   const [lampOn, setLampOn] = useState(false);
   const [tareOffsetG, setTareOffsetG] = useState(0);
   const [scaleUnit, setScaleUnit] = useState<ScaleUnit>('g');
-  const [scalePowered, setScalePowered] = useState(true);
+  const [scalePowered, setScalePowered] = useState(false);
   const [focusedApparatus, setFocusedApparatus] = useState<ApparatusId>('overview');
   const [exploded, setExploded] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
   const [showTable, setShowTable] = useState(false);
-  const [showUpgradeNote, setShowUpgradeNote] = useState(false);
+  const [showSpecimenCard, setShowSpecimenCard] = useState(true);
+  const [cardMode, setCardMode] = useState<OverviewCardMode>('specimen');
+  const [inspectedSpecimen, setInspectedSpecimen] = useState<SpecimenId>('copper');
 
   const [records, setRecords] = useState<MeasurementRecord[]>(() => {
     try {
@@ -59,10 +61,15 @@ export default function App() {
   }, [records]);
 
   const spec = SPECIMEN_MAP[selectedSpecimen];
+  const inspectedSpec = SPECIMEN_MAP[inspectedSpecimen];
   const liq = LIQUID_MAP[liquid];
   const physics = useMemo(
     () => computePhysics(spec, liq, baseVolumeMl, temperatureC, windMps),
     [spec, liq, baseVolumeMl, temperatureC, windMps]
+  );
+  const inspectedPhysics = useMemo(
+    () => computePhysics(inspectedSpec, liq, baseVolumeMl, temperatureC, windMps),
+    [inspectedSpec, liq, baseVolumeMl, temperatureC, windMps]
   );
 
   // Sync audio enabled flag
@@ -72,6 +79,15 @@ export default function App() {
 
   const handleScaleButton = useCallback(
     (action: 'tare' | 'unit' | 'power') => {
+      if (action === 'power') {
+        setScalePowered((prev) => {
+          const next = !prev;
+          if (!next) setTareOffsetG(0);
+          return next;
+        });
+        return;
+      }
+      if (!scalePowered) return;
       if (action === 'tare') {
         setTareOffsetG((prev) => {
           if (Math.abs(prev) > 0.01) return 0;
@@ -79,21 +95,27 @@ export default function App() {
         });
       } else if (action === 'unit') {
         setScaleUnit((prev) => (prev === 'g' ? 'kg' : prev === 'kg' ? 'oz' : 'g'));
-      } else if (action === 'power') {
-        setScalePowered((prev) => !prev);
       }
     },
-    [spec.massG, station]
+    [scalePowered, spec.massG, station]
   );
 
-  const handleSelectSpecimen = useCallback((id: SpecimenId) => {
-    setSelectedSpecimen((prev) => {
-      if (prev !== id) {
-        setTareOffsetG(0);
+  const handleSelectSpecimen = useCallback(
+    (id: SpecimenId, isPlacement = false) => {
+      setInspectedSpecimen(id);
+      setCardMode('specimen');
+      setShowSpecimenCard(true);
+      if (isPlacement || station === 'tray') {
+        setSelectedSpecimen((prev) => {
+          if (prev !== id) {
+            setTareOffsetG(0);
+          }
+          return id;
+        });
       }
-      return id;
-    });
-  }, []);
+    },
+    [station]
+  );
 
   // Stable refs for 3D scene callbacks so canvas never remounts
   const callbacksRef = useRef({
@@ -104,9 +126,8 @@ export default function App() {
     onFocusApparatus: (id: ApparatusId) => {
       setFocusedApparatus(id);
       if (id !== 'overview') {
-        setShowUpgradeNote(true);
-      } else {
-        setShowUpgradeNote(false);
+        setCardMode('apparatus');
+        setShowSpecimenCard(true);
       }
     },
     onScaleButton: handleScaleButton
@@ -119,7 +140,7 @@ export default function App() {
     if (!mountRef.current) return;
     const initial: LabSceneState = {
       selectedSpecimen: 'copper',
-      station: 'scale',
+      station: 'tray',
       liquid: 'water',
       baseVolumeMl: 120,
       temperatureC: 25,
@@ -127,12 +148,12 @@ export default function App() {
       lampOn: false,
       tareOffsetG: 0,
       scaleUnit: 'g',
-      scalePowered: true,
+      scalePowered: false,
       exploded: false,
       focusedApparatus: 'overview'
     };
     const instance = new OpenLabScene(mountRef.current, initial, {
-      onSelectSpecimen: (id) => callbacksRef.current.onSelectSpecimen(id),
+      onSelectSpecimen: (id, isPlacement) => callbacksRef.current.onSelectSpecimen(id, isPlacement),
       onChangeStation: (s) => callbacksRef.current.onChangeStation(s),
       onFocusApparatus: (id) => callbacksRef.current.onFocusApparatus(id),
       onScaleButton: (action) => callbacksRef.current.onScaleButton(action)
@@ -184,18 +205,17 @@ export default function App() {
       if (k === 'h') setDockCollapsed((v) => !v);
       else if (k === 'r') {
         setFocusedApparatus('overview');
-        setShowUpgradeNote(false);
         sceneRef.current?.focusCameraOn('overview');
       } else if (k === 't') {
         handleScaleButton('tare');
       } else if (k >= '1' && k <= '6') {
         const s = SPECIMENS[Number(k) - 1];
-        if (s) setSelectedSpecimen(s.id);
+        if (s) handleSelectSpecimen(s.id, false);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [handleScaleButton]);
+  }, [handleScaleButton, handleSelectSpecimen]);
 
   const handleRecordMeasurement = () => {
     labAudio.playClick();
@@ -234,11 +254,12 @@ export default function App() {
 
   const handleFocusApparatus = (id: ApparatusId) => {
     setFocusedApparatus(id);
-    setShowUpgradeNote(id !== 'overview');
+    if (id !== 'overview') {
+      setCardMode('apparatus');
+      setShowSpecimenCard(true);
+    }
     sceneRef.current?.focusCameraOn(id);
   };
-
-  const activeApparatusInfo = APPARATUS_MAP[focusedApparatus];
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#dce5ef]">
@@ -299,36 +320,23 @@ export default function App() {
         </div>
       </header>
 
-      {/* Quiet bottom-left upgrade note (only shown when inspecting a specific item, clear of center) */}
-      {showUpgradeNote && !dockCollapsed && focusedApparatus !== 'overview' && (
-        <div
-          className="fixed z-10 left-4 max-w-sm rounded-lg border border-slate-600/40 px-3.5 py-2.5 text-slate-100 shadow-lg"
-          style={{
-            bottom: '132px',
-            backgroundColor: 'rgba(15, 23, 42, 0.88)'
-          }}
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="text-xs font-semibold text-white">{activeApparatusInfo.name}</div>
-              <div className="text-[11px] text-slate-300">{activeApparatusInfo.subtitle}</div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowUpgradeNote(false)}
-              className="text-slate-400 hover:text-white cursor-pointer"
-              aria-label="Đóng ghi chú"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <ul className="mt-1.5 space-y-0.5 text-[11px] text-slate-200 leading-snug list-disc pl-3.5">
-            {activeApparatusInfo.upgrades.map((u, idx) => (
-              <li key={idx}>{u}</li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {/* Unified Collapsible Overview Card (all 6 specimens & all 11 apparatus items) */}
+      <SpecimenCard
+        mode={cardMode}
+        onChangeMode={setCardMode}
+        specimen={inspectedSpec}
+        onInspectSpecimen={(id) => handleSelectSpecimen(id, false)}
+        apparatusId={focusedApparatus}
+        onInspectApparatus={handleFocusApparatus}
+        liquid={liq}
+        station={station}
+        selectedSpecimenId={selectedSpecimen}
+        floats={inspectedPhysics.floats}
+        submergedFraction={inspectedPhysics.submergedFraction}
+        weightN={inspectedPhysics.weightN}
+        open={showSpecimenCard}
+        onToggleOpen={() => setShowSpecimenCard((v) => !v)}
+      />
 
       {/* Sleek Collapsible Bottom Control Dock */}
       <ControlDock

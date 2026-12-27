@@ -54,7 +54,7 @@ export interface LabSceneState {
 }
 
 export interface LabSceneCallbacks {
-  onSelectSpecimen: (id: SpecimenId) => void;
+  onSelectSpecimen: (id: SpecimenId, isPlacement?: boolean) => void;
   onChangeStation: (station: StationId) => void;
   onFocusApparatus: (id: ApparatusId) => void;
   onScaleButton: (action: 'tare' | 'unit' | 'power') => void;
@@ -104,6 +104,7 @@ export class OpenLabScene {
 
   // Dynamic physics states
   private displayedMassG = 0;
+  private physicalPanMassG = 0;
   private lastLcdSignature = '';
   private currentCylVolMl = 120;
   private currentCatchVolMl = 0;
@@ -120,7 +121,7 @@ export class OpenLabScene {
   private latestMeasuredVolMl = 25.0;
   private latestMeasuredWeightN = 2.2;
   private windGustPhase = 0;
-  private trialCount = 1;
+  private trialCount = 0;
   private nextDriftAt = 3;
   private trialDriftG = 0;
 
@@ -140,8 +141,9 @@ export class OpenLabScene {
 
   // Drag & drop state
   private draggingSpecimen: SpecimenId | null = null;
-  private dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.95);
+  private dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.1);
   private dragHitPos = new THREE.Vector3();
+  private dropRingMesh: THREE.Mesh;
 
   // World positions for stations
   private readonly scalePos = new THREE.Vector3(-2.85, 0, 0.55);
@@ -300,6 +302,20 @@ export class OpenLabScene {
 
     this.specimens = buildAllSpecimens(kit, maxAniso, this.trayPos, trayBuilt.slots);
     Object.values(this.specimens).forEach((s) => this.scene.add(s.group));
+
+    // Subtle glowing ring shown ONLY while manually dragging a specimen to indicate drop target
+    const ringGeo = new THREE.RingGeometry(0.62, 0.76, 48);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false
+    });
+    this.dropRingMesh = new THREE.Mesh(ringGeo, ringMat);
+    this.dropRingMesh.visible = false;
+    this.dropRingMesh.position.y = 0.025;
+    this.scene.add(this.dropRingMesh);
 
     // Register explodable sub-parts for inspection mode
     this.scene.traverse((obj) => {
@@ -479,6 +495,27 @@ export class OpenLabScene {
       this.raycaster.ray.intersectPlane(this.dragPlane, this.dragHitPos);
       this.dragHitPos.x = THREE.MathUtils.clamp(this.dragHitPos.x, -4.8, 4.6);
       this.dragHitPos.z = THREE.MathUtils.clamp(this.dragHitPos.z, -1.6, 3.5);
+      const drop = this.pickNearestDropStation(this.dragHitPos);
+      const targetPos =
+        drop === 'scale'
+          ? this.scalePos
+          : drop === 'cylinder'
+          ? this.cylPos
+          : drop === 'overflow'
+          ? this.overflowPos
+          : drop === 'dynamometer'
+          ? this.dynoPos
+          : drop === 'caliper'
+          ? this.caliperPos
+          : null;
+      if (targetPos) {
+        this.dropRingMesh.visible = true;
+        this.dropRingMesh.position.set(targetPos.x, 0.028, targetPos.z);
+        const pulse = 1 + Math.sin(this.elapsed * 8) * 0.04;
+        this.dropRingMesh.scale.set(pulse, 1, pulse);
+      } else {
+        this.dropRingMesh.visible = false;
+      }
       return;
     }
 
@@ -537,21 +574,19 @@ export class OpenLabScene {
     if (this.draggingSpecimen) {
       const specId = this.draggingSpecimen;
       this.draggingSpecimen = null;
+      this.dropRingMesh.visible = false;
       this.controls.enabled = true;
       this.renderer.domElement.style.cursor = 'default';
 
       if (dist <= 6) {
-        // Quick click on a specimen:
-        // - If it is currently placed on an apparatus, take it off & return to tray!
-        // - Otherwise select it and place onto current apparatus (or scale if currently at tray).
+        // Quick click selects the specimen to inspect its overview card.
+        // Manual drag-and-drop is required to place it onto any apparatus!
         if (specId === this.state.selectedSpecimen && this.state.station !== 'tray') {
           labAudio.playWoodTap();
           this.callbacks.onChangeStation('tray');
         } else {
-          this.callbacks.onSelectSpecimen(specId);
-          if (this.state.station === 'tray') {
-            this.callbacks.onChangeStation('scale');
-          }
+          labAudio.playWoodTap();
+          this.callbacks.onSelectSpecimen(specId, false);
         }
       } else {
         // Real 3D drag-and-drop to nearest apparatus or back to tray
@@ -559,7 +594,7 @@ export class OpenLabScene {
         this.raycaster.setFromCamera(this.pointer, this.camera);
         this.raycaster.ray.intersectPlane(this.dragPlane, this.dragHitPos);
         const dropStation = this.pickNearestDropStation(this.dragHitPos);
-        this.callbacks.onSelectSpecimen(specId);
+        this.callbacks.onSelectSpecimen(specId, true);
         this.callbacks.onChangeStation(dropStation);
       }
       return;
@@ -718,9 +753,11 @@ export class OpenLabScene {
       st.station === 'scale' && st.scalePowered
         ? Math.max(0, phys.apparentMassG + this.trialDriftG + windDraftDeltaG + sensorMicroNoise)
         : 0;
+    const targetPhysicalG = st.station === 'scale' ? phys.apparentMassG : 0;
+    this.physicalPanMassG = THREE.MathUtils.damp(this.physicalPanMassG, targetPhysicalG, 6.0, dt);
     this.displayedMassG = THREE.MathUtils.damp(this.displayedMassG, targetMassG, 6.0, dt);
     const netMassG = st.scalePowered ? this.displayedMassG - st.tareOffsetG : 0;
-    const depress = THREE.MathUtils.clamp(this.displayedMassG / 350, 0, 1) * 0.032;
+    const depress = THREE.MathUtils.clamp(this.physicalPanMassG / 350, 0, 1) * 0.032;
     this.scaleRig.panGroup.position.y = 0.46 - depress + this.currentExplode * 0.72;
 
     // Cache realistic live snapshot for recording (including natural reading parallax ±0.2 mL, wind error & 3rd/4th shift)
@@ -801,7 +838,7 @@ export class OpenLabScene {
 
       const isDragged = this.draggingSpecimen === obj.id;
       if (isDragged) {
-        _tmpTarget.set(this.dragHitPos.x, 1.05, this.dragHitPos.z);
+        _tmpTarget.set(this.dragHitPos.x, 1.25, this.dragHitPos.z);
       } else if (isActive && st.station === 'scale') {
         _tmpTarget.set(
           this.scalePos.x,
@@ -829,9 +866,6 @@ export class OpenLabScene {
           this.caliperPos.y + 0.038,
           this.caliperPos.z - 0.18 - 0.24
         );
-      } else if (isActive && st.station === 'tray') {
-        // Gentle elevated highlight hover on the selected tray specimen
-        _tmpTarget.y += 0.055 + Math.sin(this.elapsed * 2.6) * 0.012;
       }
 
       obj.group.position.x = THREE.MathUtils.damp(obj.group.position.x, _tmpTarget.x, 5.2, dt);

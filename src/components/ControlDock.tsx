@@ -209,7 +209,9 @@ export function ControlDock({
                         key={btn.id}
                         type="button"
                         onClick={() => {
-                          onChangeStation(btn.id);
+                          if (btn.id === 'tray') {
+                            onChangeStation('tray');
+                          }
                           onFocusApparatus(btn.focus);
                         }}
                         className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
@@ -228,10 +230,13 @@ export function ControlDock({
                   <button
                     type="button"
                     onClick={onTare}
-                    className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
-                      isTared
-                        ? 'bg-sky-600/30 border-sky-400 text-sky-200'
-                        : 'bg-slate-800/80 border-slate-600/80 text-slate-200 hover:bg-slate-700'
+                    disabled={!scalePowered}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 border transition-colors ${
+                      !scalePowered
+                        ? 'bg-slate-800/40 border-slate-700/50 text-slate-500 cursor-not-allowed'
+                        : isTared
+                        ? 'bg-sky-600/30 border-sky-400 text-sky-200 cursor-pointer'
+                        : 'bg-slate-800/80 border-slate-600/80 text-slate-200 hover:bg-slate-700 cursor-pointer'
                     }`}
                   >
                     {isTared ? 'Xóa bì' : 'Trừ bì (T)'}
@@ -239,7 +244,12 @@ export function ControlDock({
                   <button
                     type="button"
                     onClick={onCycleUnit}
-                    className="px-2.5 py-1.5 rounded-lg text-xs font-medium font-mono-num whitespace-nowrap shrink-0 cursor-pointer bg-slate-800/80 border border-slate-600/80 text-slate-200 hover:bg-slate-700"
+                    disabled={!scalePowered}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-medium font-mono-num whitespace-nowrap shrink-0 border transition-colors ${
+                      !scalePowered
+                        ? 'bg-slate-800/40 border-slate-700/50 text-slate-500 cursor-not-allowed'
+                        : 'bg-slate-800/80 border-slate-600/80 text-slate-200 hover:bg-slate-700 cursor-pointer'
+                    }`}
                   >
                     Đơn vị: {scaleUnit}
                   </button>
@@ -249,10 +259,10 @@ export function ControlDock({
                     className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
                       scalePowered
                         ? 'bg-emerald-600/20 border-emerald-500/60 text-emerald-200'
-                        : 'bg-rose-600/20 border-rose-500/60 text-rose-200'
+                        : 'bg-rose-600/25 border-rose-400/70 text-rose-100 hover:bg-rose-600/35'
                     }`}
                   >
-                    {scalePowered ? 'Cân: Bật' : 'Cân: Tắt'}
+                    {scalePowered ? 'Tắt cân' : 'Bật cân'}
                   </button>
                 </div>
               </div>
@@ -284,7 +294,7 @@ export function ControlDock({
                   );
                 })}
                 <span className="hidden lg:inline text-[11px] text-slate-400 ml-auto whitespace-nowrap shrink-0">
-                  Mẹo: kéo-thả trực tiếp hoặc bấm vào vật đang đặt để nhấc ra
+                  Kéo-thả vật mẫu từ khay lên dụng cụ để đo
                 </span>
               </div>
             </div>

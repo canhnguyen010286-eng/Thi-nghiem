@@ -101,16 +101,24 @@ export function createScaleDisplayTexture(anisotropy: number): DynamicLCD {
       ctx.fillStyle = '#22d3ee';
       ctx.fillRect(22, 158, Math.max(6, 468 * pct), 12);
     } else {
-      ctx.font = '700 34px "JetBrains Mono", monospace';
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.35)';
+      const offGrad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+      offGrad.addColorStop(0, '#13191f');
+      offGrad.addColorStop(1, '#0b1015');
+      ctx.fillStyle = offGrad;
+      ctx.fillRect(6, 6, canvas.width - 12, canvas.height - 12);
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(8, 8, canvas.width - 16, canvas.height - 16);
+      ctx.font = '600 22px "JetBrains Mono", monospace';
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.18)';
       ctx.textAlign = 'center';
-      ctx.fillText('POWER OFF', 256, 108);
+      ctx.fillText('OFF', 256, 104);
     }
 
     texture.needsUpdate = true;
   };
 
-  update(0, 'g', false, true, true);
+  update(0, 'g', false, true, false);
   return { canvas, ctx, texture, update };
 }
 
